@@ -363,7 +363,9 @@ impl PartyApp {
                 } else {
                     self.instances.clear();
                     self.input_devices = scan_input_devices(&self.options.pad_filter_type);
-                    self.monitors = get_monitors_errorless();
+                    if self.running.is_empty() {
+                        self.monitors = get_monitors_errorless();
+                    }
                     self.profiles = scan_profiles();
                     self.instance_add_dev = None;
                     self.cur_page = MenuPage::Instances;
@@ -579,8 +581,14 @@ impl PartyApp {
         if allow_multiple_instances_on_same_device_check.hovered() {
             self.infotext = "DEFAULT: Disabled\n\nAllow multiple instances on the same device. This can be useful for testing or when one person wants to control multiple instances.".to_string();
         }
-        
-        if ui.button("Erase All Proton Prefix Data").clicked() {
+
+        if ui
+            .add_enabled(
+                self.running.is_empty(),
+                egui::Button::new("Erase All Proton Prefix Data"),
+            )
+            .clicked()
+        {
             if yesno(
                 "Erase Prefix?",
                 "This will erase all Proton prefixes used by PartyDeck. This shouldn't erase profile/game-specific data, but exercise caution. Are you sure?",

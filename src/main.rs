@@ -163,8 +163,20 @@ fn main() -> eframe::Result {
         std::fs::write(PATH_PARTY.join("goldberg_data/steam_settings/auto_send_invite.txt"), "").expect("failed to create auto_send_invite.txt");
     }
 
-    remove_guest_profiles().unwrap();
+    // Startup recovery removes stale mounts and guests. Never run it over live games.
+    let data_dir = std::fs::File::open(&*PATH_PARTY).expect("Cannot open PartyDeck data directory");
+    if let Err(err) = data_dir.try_lock() {
+        msg(
+            "PartyDeck",
+            &format!(
+                "Cannot lock PartyDeck data ({err}). Use the open PartyDeck window to start another game."
+            ),
+        );
+        return Ok(());
+    }
+
     clear_tmp().unwrap();
+    remove_guest_profiles().unwrap();
 
     let scrheight = monitors[0].height();
 

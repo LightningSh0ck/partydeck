@@ -62,14 +62,22 @@ impl PartyApp {
                 self.instances.clear();
                 self.input_devices = scan_input_devices(&self.options.pad_filter_type);
             }
-            
-            if ui.button("🖵 🔄").clicked() {
+
+            if ui
+                .add_enabled(self.running.is_empty(), egui::Button::new("🖵 🔄"))
+                .on_disabled_hover_text("Available after all games close")
+                .clicked()
+            {
                 self.instances.clear();
                 self.monitors = get_monitors_errorless();
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("❌").clicked() {
+                if ui
+                    .add_enabled(self.running.is_empty(), egui::Button::new("❌"))
+                    .on_disabled_hover_text("Available after all games close")
+                    .clicked()
+                {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 ui.add(egui::Separator::default().vertical());
@@ -106,7 +114,11 @@ impl PartyApp {
                     self.handler_edit = Some(Handler::default());
                     self.cur_page = MenuPage::EditHandler;
                 }
-                if ui.button("⬇ Import").clicked() {
+                if ui
+                    .add_enabled(self.running.is_empty(), egui::Button::new("⬇ Import"))
+                    .on_disabled_hover_text("Available after all games close")
+                    .clicked()
+                {
                     if let Err(e) = import_pd2() {
                         msg("Error", &format!("Error importing PD2: {}", e));
                     } else {
@@ -162,6 +174,11 @@ impl PartyApp {
             ))
             .small();
 
+            if self.device_busy(pad) {
+                ui.label(dev_text.weak())
+                    .on_hover_text("In use by a running game");
+                continue;
+            }
             if !pad.enabled() {
                 dev_text = dev_text.weak();
             } else if pad.has_button_held() {
@@ -235,7 +252,11 @@ impl PartyApp {
             }
         }
 
-        if ui.button("Remove").clicked() {
+        if ui
+            .add_enabled(self.running.is_empty(), egui::Button::new("Remove"))
+            .on_disabled_hover_text("Available after all games close")
+            .clicked()
+        {
             if yesno(
                 "Remove handler?",
                 &format!(
@@ -258,7 +279,11 @@ impl PartyApp {
             }
         }
 
-        if ui.button("Export").clicked() {
+        if ui
+            .add_enabled(self.running.is_empty(), egui::Button::new("Export"))
+            .on_disabled_hover_text("Available after all games close")
+            .clicked()
+        {
             if let Err(err) = self.handlers[i].export_pd2() {
                 println!("[partydeck] Failed to export handler: {}", err);
                 msg("Error", &format!("Failed to export handler: {}", err));

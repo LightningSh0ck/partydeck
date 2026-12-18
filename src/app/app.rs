@@ -54,8 +54,8 @@ pub struct PartyApp {
     pub loading_msg: Option<String>, // Base message + elapsed time appended if needed
     pub loading_base_msg: Option<String>, // The message a task started with
     pub loading_since: Option<std::time::Instant>,
-    #[allow(dead_code)]
-    pub task: Option<std::thread::JoinHandle<()>>,
+    pub running: Vec<RunningGame>,
+    pub task: Option<std::thread::JoinHandle<Vec<RunningGame>>>,
 }
 
 macro_rules! cur_handler {
@@ -99,6 +99,7 @@ impl PartyApp {
             loading_msg: None,
             loading_base_msg: None,
             loading_since: None,
+            running: Vec::new(),
             task: None,
         };
 
@@ -118,6 +119,7 @@ impl PartyApp {
             let needs_update = app.needs_update.clone();
             app.spawn_task("Checking for updates", move || {
                 needs_update.store(check_for_partydeck_update(), Ordering::Relaxed);
+                Vec::new()
             });
         }
 
@@ -137,6 +139,34 @@ impl eframe::App for PartyApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.running.retain(|game| !game.worker.is_finished());
+        if !self.running.is_empty() || self.task.is_some() {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                msg(
+                    "PartyDeck",
+                    "Close running games and wait for startup to finish before quitting.",
+                );
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if !self.running.is_empty() {
+            egui::TopBottomPanel::top("running_games").show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("Running");
+                    for game in &self.running {
+                        ui.separator();
+                        ui.label(format!(
+                            "{} · {} · Monitor {}",
+                            game.name,
+                            game.instance.profname,
+                            game.instance.monitor + 1
+                        ))
+                        .on_hover_text(game.devices.join("\n"));
+                    }
+                });
+            });
+        }
         egui::TopBottomPanel::top("menu_nav_panel").show(ctx, |ui| {
             if self.task.is_some() {
                 ui.disable();
@@ -197,7 +227,10 @@ impl eframe::App for PartyApp {
 
         if let Some(handle) = self.task.take() {
             if handle.is_finished() {
-                let _ = handle.join();
+                match handle.join() {
+                    Ok(games) => self.running.extend(games),
+                    Err(_) => msg("PartyDeck", "Background task failed."),
+                }
                 self.loading_since = None;
                 self.loading_msg = None;
                 self.loading_base_msg = None;
@@ -241,7 +274,7 @@ impl eframe::App for PartyApp {
 impl PartyApp {
     pub fn spawn_task<F>(&mut self, msg: &str, f: F)
     where
-        F: FnOnce() + Send + 'static,
+        F: FnOnce() -> Vec<RunningGame> + Send + 'static,
     {
         self.loading_msg = Some(msg.to_string());
         self.loading_base_msg = Some(msg.to_string());
@@ -270,7 +303,7 @@ impl PartyApp {
         let mut key: Option<egui::Key> = None;
         let is_lite = self.is_lite();
         for pad in &mut self.input_devices {
-            if !pad.enabled() {
+            if !pad.enabled() || self.running.iter().any(|g| g.uses_device(pad)) {
                 continue;
             }
             match pad.poll() {
@@ -317,10 +350,8 @@ impl PartyApp {
     }
 
     fn handle_devices_instance_menu(&mut self) {
-        let mut i = 0;
-        while i < self.input_devices.len() {
-            if !self.input_devices[i].enabled() {
-                i += 1;
+        for i in 0..self.input_devices.len() {
+            if !self.input_devices[i].enabled() || self.device_busy(&self.input_devices[i]) {
                 continue;
             }
             match self.input_devices[i].poll() {
@@ -355,6 +386,7 @@ impl PartyApp {
                         }
                         None => {
                             self.instances.push(Instance {
+                                slot: 0,
                                 devices: vec![i],
                                 profname: String::new(),
                                 profile: None,
@@ -384,6 +416,7 @@ impl PartyApp {
                 Some(PadButton::StartBtn) => {
                     if self.instances.len() > 0 && self.is_device_in_any_instance(i) {
                         self.prepare_game_launch();
+                        return;
                     }
                 }
                 // A controller already added as a player cycles its own player row's
@@ -422,7 +455,6 @@ impl PartyApp {
                 }
                 _ => {}
             }
-            i += 1;
         }
     }
 
@@ -488,18 +520,25 @@ impl PartyApp {
         }
     }
 
-    pub fn prepare_game_launch(&mut self) {
-        if self.options.gamescope_sdl_backend {
-            set_instance_resolutions_multimonitor(
-                &mut self.instances,
-                &self.monitors,
-                &self.options,
-            );
-        } else {
-            set_instance_resolutions(&mut self.instances, &self.monitors[0], &self.options);
-        }
-        set_instance_names(&mut self.instances);
+    pub fn device_busy(&self, device: &InputDevice) -> bool {
+        !(self.options.allow_multiple_instances_on_same_device
+            && device.device_type() == DeviceType::Gamepad)
+            && self.running.iter().any(|game| game.uses_device(device))
+    }
 
+    pub fn prepare_game_launch(&mut self) {
+        if self.instances.is_empty() || self.task.is_some() {
+            return;
+        }
+        if self
+            .instances
+            .iter()
+            .flat_map(|i| &i.devices)
+            .any(|&d| self.device_busy(&self.input_devices[d]))
+        {
+            msg("Launch Error", "An input device is already in use.");
+            return;
+        }
         let handler = if let Some(h) = self.handler_exclusive.clone() {
             h
         } else {
@@ -509,57 +548,45 @@ impl PartyApp {
         let _ = save_cfg(&self.options);
 
         // Apply config overrides from handler settings to active config
-        let cfg = self.options.with_overrides(&handler.overrides);
-
-        if self.options.gamescope_sdl_backend {
-            set_instance_resolutions_multimonitor(&mut self.instances, &self.monitors, &cfg);
-        } else {
-            set_instance_resolutions(&mut self.instances, &self.monitors[0], &cfg);
+        let mut cfg = self.options.with_overrides(&handler.overrides);
+        // KWin applies one layout to all Gamescope windows until the last one exits.
+        let script = self.running.first().and_then(|game| game.script.clone());
+        if !self.running.is_empty() {
+            cfg.enable_kwin_script = script.is_some();
+            if let Some(script) = &script {
+                cfg.vertical_two_player = script.vertical;
+            }
         }
-        set_instance_names(&mut self.instances);
-
-        let instances = self.instances.clone();
+        let mut layout: Vec<_> = self.running.iter().map(|g| g.instance.clone()).collect();
+        if !cfg.gamescope_sdl_backend {
+            for instance in &mut self.instances {
+                instance.monitor = 0;
+            }
+        }
+        if let Err(err) = reserve_instances(&mut self.instances, &layout, cfg.enable_kwin_script) {
+            msg("Launch Error", &err);
+            return;
+        }
+        let active = layout.len();
+        layout.append(&mut self.instances);
+        if cfg.gamescope_sdl_backend {
+            set_instance_resolutions_multimonitor(&mut layout, &self.monitors, &cfg);
+        } else {
+            set_instance_resolutions(&mut layout, &self.monitors[0], &cfg);
+        }
+        let instances = layout.split_off(active);
         let dev_infos: Vec<DeviceInfo> = self.input_devices.iter().map(|p| p.info()).collect();
-
-        self.cur_page = MenuPage::Home;
+        self.instance_add_dev = None;
+        self.cur_page = if self.is_lite() {
+            MenuPage::Instances
+        } else {
+            MenuPage::Home
+        };
         self.spawn_task(
             "Launching...\n\nDon't press any buttons or move any analog sticks or mice.",
             move || {
                 sleep(std::time::Duration::from_secs_f32(1.5));
-
-                if let Err(err) = setup_profiles(&handler, &instances) {
-                    println!("[partydeck] Error mounting game directories: {}", err);
-                    msg("Failed mounting game directories", &format!("{err}"));
-                    return;
-                }
-                if handler.is_saved_handler()
-                    && !handler.is_direct_command()
-                    && !cfg.disable_mount_gamedirs
-                    && cfg.profile_unique_dirs
-                    && let Err(err) = fuse_overlayfs_mount_gamedirs(&handler, &instances)
-                {
-                    println!("[partydeck] Error mounting game directories: {}", err);
-                    msg("Failed mounting game directories", &format!("{err}"));
-                    return;
-                }
-                if let Err(err) = launch_game(&handler, &dev_infos, &instances, &cfg) {
-                    println!("[partydeck] Error launching instances: {}", err);
-                    msg("Launch Error", &format!("{err}"));
-                }
-                if cfg.enable_kwin_script {
-                    if let Err(err) = kwin_dbus_unload_script() {
-                        println!("[partydeck] Error unloading KWin script: {}", err);
-                        msg("Failed unloading KWin script", &format!("{err}"));
-                    }
-                }
-                if let Err(err) = remove_guest_profiles() {
-                    println!("[partydeck] Error removing guest profiles: {}", err);
-                    msg("Failed removing guest profiles", &format!("{err}"));
-                }
-                if let Err(err) = clear_tmp() {
-                    println!("[partydeck] Error removing tmp directory: {}", err);
-                    msg("Failed removing tmp directory", &format!("{err}"));
-                }
+                launch_game(&handler, &dev_infos, instances, &cfg, script)
             },
         );
     }

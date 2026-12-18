@@ -55,49 +55,121 @@ pub fn setup_profiles(
     Ok(())
 }
 
+pub struct KWinScript {
+    pub vertical: bool,
+}
+
+impl Drop for KWinScript {
+    fn drop(&mut self) {
+        if let Err(err) = kwin_dbus_unload_script() {
+            eprintln!("[partydeck] Failed to unload KWin script: {err}");
+        }
+    }
+}
+
+pub struct RunningGame {
+    pub name: String,
+    pub instance: Instance,
+    pub devices: Vec<String>,
+    pub script: Option<std::sync::Arc<KWinScript>>,
+    pub worker: std::thread::JoinHandle<()>,
+}
+
+impl RunningGame {
+    pub fn uses_device(&self, device: &InputDevice) -> bool {
+        self.devices.iter().any(|path| path == device.path())
+    }
+}
+
+fn cleanup(instance: &Instance) -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = PATH_PARTY.join("tmp");
+    let mount = tmp.join(format!("game-{}", instance.slot));
+    unmount_game(&mount)?;
+    if mount.exists() {
+        std::fs::remove_dir(&mount)?;
+    }
+    let work = tmp.join(format!("work-{}", instance.slot));
+    if work.exists() {
+        std::fs::remove_dir_all(work)?;
+    }
+    let guest = PATH_PARTY.join("profiles").join(&instance.profname);
+    if instance.profile.is_none() && guest.exists() {
+        std::fs::remove_dir_all(guest)?;
+    }
+    Ok(())
+}
+
 pub fn launch_game(
     h: &Handler,
     input_devices: &[DeviceInfo],
-    instances: &Vec<Instance>,
+    instances: Vec<Instance>,
     cfg: &PartyConfig,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let new_cmds = launch_cmds(h, input_devices, instances, cfg)?;
-    print_launch_cmds(&new_cmds);
-
-    if cfg.enable_kwin_script {
-        let script = match cfg.vertical_two_player {
-            true => "splitscreen_kwin_vertical.js",
-            false => "splitscreen_kwin.js",
-        };
-
-        kwin_dbus_start_script(PATH_RES.join(script)).map_err(|e| format!("Failed to start KWin script: {}", e))?;
-    }
-
-    let sleep_time = match h.pause_between_starts {
-        Some(f) => f,
-        None => 0.5,
-    };
-
-    let mut handles = Vec::new();
-
-    let mut i = 0;
-    for mut cmd in new_cmds {
-        let handle = cmd.spawn().map_err(|e| {
-            format!("Failed to start '{}': {}", cmd.get_program().to_string_lossy(), e)
-        })?;
-        handles.push(handle);
-
-        if i < instances.len() - 1 {
-            std::thread::sleep(std::time::Duration::from_secs_f64(sleep_time));
+    mut script: Option<std::sync::Arc<KWinScript>>,
+) -> Vec<RunningGame> {
+    let mut running = Vec::new();
+    let mut start = || -> Result<(), Box<dyn std::error::Error>> {
+        setup_profiles(h, &instances)?;
+        if h.is_saved_handler() && !h.is_direct_command() && !cfg.disable_mount_gamedirs && cfg.profile_unique_dirs {
+            fuse_overlayfs_mount_gamedirs(h, &instances)?;
         }
-        i += 1;
+        let cmds = launch_cmds(h, input_devices, &instances, cfg)?;
+        print_launch_cmds(&cmds);
+        if cfg.enable_kwin_script && script.is_none() {
+            let file = if cfg.vertical_two_player {
+                "splitscreen_kwin_vertical.js"
+            } else {
+                "splitscreen_kwin.js"
+            };
+            kwin_dbus_start_script(PATH_RES.join(file))?;
+            script = Some(std::sync::Arc::new(KWinScript {
+                vertical: cfg.vertical_two_player,
+            }));
+        }
+        let delay = std::time::Duration::try_from_secs_f64(h.pause_between_starts.unwrap_or(0.5))?;
+        for (mut cmd, instance) in cmds.into_iter().zip(&instances) {
+            if !running.is_empty() {
+                std::thread::sleep(delay);
+            }
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Failed to start {:?}: {e}", cmd.get_program()))?;
+            let owned = instance.clone();
+            running.push(RunningGame {
+                name: if h.name.is_empty() {
+                    h.exec.clone()
+                } else {
+                    h.name.clone()
+                },
+                instance: instance.clone(),
+                devices: instance
+                    .devices
+                    .iter()
+                    .map(|&d| input_devices[d].path.clone())
+                    .collect(),
+                script: script.clone(),
+                worker: std::thread::spawn(move || {
+                    match child.wait() {
+                        Ok(status) if status.success() => (),
+                        Ok(status) => eprintln!("[partydeck] Gamescope exited with {status}"),
+                        Err(err) => eprintln!("[partydeck] Waiting for Gamescope failed: {err}"),
+                    }
+                    if let Err(err) = cleanup(&owned) {
+                        msg("Cleanup Error", &err.to_string());
+                    }
+                }),
+            });
+        }
+        Ok(())
+    };
+    if let Err(err) = start() {
+        for instance in &instances[running.len()..] {
+            if let Err(err) = cleanup(instance) {
+                eprintln!("[partydeck] Cleanup failed: {err}");
+            }
+        }
+        msg("Launch Error", &err.to_string());
     }
-
-    for mut handle in handles {
-        handle.wait()?;
-    }
-
-    Ok(())
+    running
 }
 
 pub fn launch_cmds(
@@ -143,6 +215,7 @@ pub fn launch_cmds(
         .collect();
 
     for (i, instance) in instances.iter().enumerate() {
+
         let (gamedir, path_exec) = if h.is_direct_command() {
             let path = resolve_executable(&h.exec)?;
             if !path.is_file() {
@@ -151,7 +224,7 @@ pub fn launch_cmds(
             (path.parent().ok_or("Executable has no parent directory")?.to_path_buf(), path)
         } else {
             let gamedir = if h.is_saved_handler() && !cfg.disable_mount_gamedirs && cfg.profile_unique_dirs {
-                PATH_PARTY.join("tmp").join(format!("game-{}", i))
+                PATH_PARTY.join("tmp").join(format!("game-{}", instance.slot))
             } else {
                 PathBuf::from(h.get_game_rootpath()?)
             };
@@ -168,7 +241,7 @@ pub fn launch_cmds(
         let path_pfx = PATH_PARTY
             .join("prefixes")
             .join(match cfg.proton_separate_pfxs {
-                true => (i + 1).to_string(),
+                true => (instance.slot + 1).to_string(),
                 false => "1".to_string(),
             });
 
@@ -230,6 +303,9 @@ pub fn launch_cmds(
             "-H",
             &instance.height.to_string(),
         ]);
+        if cfg.enable_kwin_script && cfg.gamescope_sdl_backend {
+            cmd.arg("--nested-follow-window-scale=1");
+        }
         if cfg.gamescope_force_grab_cursor {
             cmd.arg("--force-grab-cursor");
         }
@@ -513,8 +589,8 @@ pub fn fuse_overlayfs_mount_gamedirs(
     for (i, instance) in instances.iter().enumerate() {
         let cmd = &mut cmds[i];
 
-        let path_game_mnt = tmp_dir.join(format!("game-{}", i));
-        let path_workdir = tmp_dir.join(format!("work-{}", i));
+        let path_game_mnt = tmp_dir.join(format!("game-{}", instance.slot));
+        let path_workdir = tmp_dir.join(format!("work-{}", instance.slot));
         let path_prof = PATH_PARTY.join("profiles").join(&instance.profname);
         let path_upperdir = path_prof.join("gamesaves").join(&gamename);
 
