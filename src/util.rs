@@ -47,6 +47,20 @@ pub fn file_dialog_relative(base_dir: &PathBuf) -> Result<PathBuf, Box<dyn Error
     }
 }
 
+pub fn resolve_executable(value: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let path = if value.contains('/') {
+        PathBuf::from(value)
+    } else {
+        pathsearch::find_executable_in_path(value)
+            .ok_or_else(|| format!("Executable not found in PATH: {value}"))?
+    };
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
+}
+
 pub fn copy_dir_recursive(src: &PathBuf, dest: &PathBuf) -> Result<(), Box<dyn Error>> {
     println!(
         "[partydeck] util::copy_dir_recursive - src: {}, dest: {}",

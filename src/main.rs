@@ -123,7 +123,11 @@ fn main() -> eframe::Result {
     }
 
     let handler_exclusive = if let Some(exec) = &cli.exec {
-        Some(Handler::from_cli(exec, &cli.args))
+        let executable = resolve_executable(exec).unwrap_or_else(|err| {
+            eprintln!("[partydeck] {err}");
+            std::process::exit(1);
+        });
+        Some(Handler::from_cli(&executable.to_string_lossy(), &cli.args))
     } else if let Some(spec) = &cli.handler {
         let handler = resolve_handler(spec).unwrap_or_else(|err| {
             eprintln!("[partydeck] {err}");
