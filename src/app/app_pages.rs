@@ -248,8 +248,13 @@ impl PartyApp {
         });
 
         ui.horizontal(|ui| {
-            ui.label("Arguments:");
+            ui.label("Executable arguments:");
             ui.add(egui::TextEdit::singleline(&mut h.args));
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Extra Gamescope arguments:");
+            ui.add(egui::TextEdit::singleline(&mut h.gamescope_args));
         });
 
         if !h.win() {

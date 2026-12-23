@@ -2822,6 +2822,7 @@ dependencies = [
  "sevenz-rust2",
  "sha2",
  "shell-words",
+ "shlex",
  "steamlocate",
  "tar",
  "x11rb",

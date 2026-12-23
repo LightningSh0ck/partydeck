@@ -30,6 +30,16 @@ struct Cli {
     #[arg(long, value_name = "args", default_value = "", allow_hyphen_values = true)]
     args: String,
 
+    /// Extra Gamescope arguments for --exec. Pass the options as a single string.
+    #[arg(
+        long,
+        value_name = "args",
+        requires = "exec",
+        allow_hyphen_values = true,
+        value_parser = |value: &str| parse_gamescope_args(value).map(|_| value.to_owned())
+    )]
+    gamescope_args: Option<String>,
+
     /// Open to a specific handler. Takes either an installed handler's name or a handler.json path
     #[arg(long, value_name = "handler", conflicts_with = "exec")]
     handler: Option<String>,
@@ -127,7 +137,9 @@ fn main() -> eframe::Result {
             eprintln!("[partydeck] {err}");
             std::process::exit(1);
         });
-        Some(Handler::from_cli(&executable.to_string_lossy(), &cli.args))
+        let mut handler = Handler::from_cli(&executable.to_string_lossy(), &cli.args);
+        handler.gamescope_args = cli.gamescope_args.unwrap_or_default();
+        Some(handler)
     } else if let Some(spec) = &cli.handler {
         let handler = resolve_handler(spec).unwrap_or_else(|err| {
             eprintln!("[partydeck] {err}");

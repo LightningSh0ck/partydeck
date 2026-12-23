@@ -61,6 +61,14 @@ pub fn resolve_executable(value: &str) -> Result<PathBuf, Box<dyn Error>> {
     }
 }
 
+pub fn parse_gamescope_args(value: &str) -> Result<Vec<String>, &'static str> {
+    let args = shlex::split(value).ok_or("Invalid quoting in Extra Gamescope arguments")?;
+    if args.iter().any(|arg| arg == "--") {
+        return Err("Extra Gamescope arguments cannot contain a standalone --");
+    }
+    Ok(args)
+}
+
 pub fn copy_dir_recursive(src: &PathBuf, dest: &PathBuf) -> Result<(), Box<dyn Error>> {
     println!(
         "[partydeck] util::copy_dir_recursive - src: {}, dest: {}",

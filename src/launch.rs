@@ -106,6 +106,8 @@ pub fn launch_cmds(
     instances: &Vec<Instance>,
     cfg: &PartyConfig,
 ) -> Result<Vec<std::process::Command>, Box<dyn std::error::Error>> {
+    let extra_args = parse_gamescope_args(&h.gamescope_args)?;
+
     let win = h.win();
     let exec = Path::new(&h.exec);
     let runtime = h.runtime.as_str();
@@ -255,6 +257,7 @@ pub fn launch_cmds(
                 cmd.arg("--grab");
             }
         }
+        cmd.args(&extra_args);
         cmd.arg("--");
 
         // The AppImage's bundled bwrap is a wrapper that un-isolates /tmp by re-binding the host /tmp

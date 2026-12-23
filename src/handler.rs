@@ -43,6 +43,8 @@ pub struct Handler {
     pub runtime: String,
     pub exec: String,
     pub args: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gamescope_args: String,
     pub env: String,
     #[serde(default)]
     pub sdl2_override: SDL2Override,
@@ -78,6 +80,7 @@ impl Default for Handler {
             runtime: String::new(),
             exec: String::new(),
             args: String::new(),
+            gamescope_args: String::new(),
             env: String::new(),
             sdl2_override: SDL2Override::No,
 
@@ -229,6 +232,8 @@ impl Handler {
     }
 
     pub fn save_to_json(&mut self) -> Result<(), Box<dyn Error>> {
+        parse_gamescope_args(&self.gamescope_args)?;
+
         // If handler has no path, assume we're saving a newly created handler
         if !self.is_saved_handler() {
             if self.name.is_empty() {
