@@ -176,14 +176,23 @@ impl eframe::App for PartyApp {
             if self.task.is_some() {
                 ui.disable();
             }
-            match self.cur_page {
-                MenuPage::Home => self.display_page_main(ui),
-                MenuPage::Settings => self.display_page_settings(ui),
-                MenuPage::Profiles => self.display_page_profiles(ui),
-                MenuPage::EditHandler => self.display_page_edit_handler(ui),
-                MenuPage::Game => self.display_page_game(ui),
-                MenuPage::Instances => self.display_page_instances(ui),
-            }
+            let scroll = &ui.style().spacing.scroll;
+            let corner = scroll.bar_width + scroll.bar_outer_margin;
+            let mut tracks = ui.available_rect_before_wrap();
+            // Shorten the floating scrollbars so their ends stay clear of each other.
+            tracks.max = (tracks.max - egui::Vec2::splat(corner)).max(tracks.min);
+            egui::ScrollArea::both()
+                .id_salt(std::mem::discriminant(&self.cur_page))
+                .auto_shrink([false, false])
+                .scroll_bar_rect(tracks)
+                .show(ui, |ui| match self.cur_page {
+                    MenuPage::Home => self.display_page_main(ui),
+                    MenuPage::Settings => self.display_page_settings(ui),
+                    MenuPage::Profiles => self.display_page_profiles(ui),
+                    MenuPage::EditHandler => self.display_page_edit_handler(ui),
+                    MenuPage::Game => self.display_page_game(ui),
+                    MenuPage::Instances => self.display_page_instances(ui),
+                });
         });
 
         if let Some(handle) = self.task.take() {

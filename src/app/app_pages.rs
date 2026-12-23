@@ -67,19 +67,13 @@ impl PartyApp {
         });
         ui.separator();
 
-        egui::ScrollArea::vertical()
-            .max_height(ui.available_height() - 30.0) // Remove lower menue height from avaliable
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                match self.settings_page {
-                    SettingsPage::General => self.display_settings_general(ui),
-                    SettingsPage::Handler => self.display_settings_handler(ui),
-                    SettingsPage::Gamescope => self.display_settings_gamescope(ui),
-                }
-        });
+        match self.settings_page {
+            SettingsPage::General => self.display_settings_general(ui),
+            SettingsPage::Handler => self.display_settings_handler(ui),
+            SettingsPage::Gamescope => self.display_settings_gamescope(ui),
+        }
 
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+        ui.vertical_centered(|ui| {
             ui.horizontal(|ui| {
                 if ui.button("Save Settings").clicked() {
                     if let Err(e) = save_cfg(&self.options) {
@@ -98,21 +92,17 @@ impl PartyApp {
     pub fn display_page_profiles(&mut self, ui: &mut Ui) {
         ui.heading("Profiles");
         ui.separator();
-        egui::ScrollArea::vertical()
-            .max_height(ui.available_height() - 16.0)
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                for profile in &self.profiles {
-                    if ui.selectable_value(&mut 0, 1, profile).clicked() {
-                        if let Err(_) = std::process::Command::new("xdg-open")
-                            .arg(PATH_PARTY.join("profiles").join(profile))
-                            .status()
-                        {
-                            msg("Error", "Couldn't open profile directory!");
-                        }
-                    };
+        for profile in &self.profiles {
+            if ui.selectable_value(&mut 0, 1, profile).clicked() {
+                if let Err(_) = std::process::Command::new("xdg-open")
+                    .arg(PATH_PARTY.join("profiles").join(profile))
+                    .status()
+                {
+                    msg("Error", "Couldn't open profile directory!");
                 }
-            });
+            };
+        }
+
         if ui.button("New").clicked() {
             if let Some(name) = dialog::Input::new("Enter name (must be alphanumeric):")
                 .title("New Profile")
@@ -319,7 +309,7 @@ impl PartyApp {
             }
         }
 
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+        ui.vertical_centered(|ui| {
             if ui.button("Save").clicked() {
                 if let Err(e) = h.save_to_json() {
                     msg("Error saving handler", &format!("{}", e));
@@ -523,7 +513,7 @@ impl PartyApp {
         }
 
         if self.instances.len() > 0 {
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.vertical_centered(|ui| {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::Image::new(egui::include_image!("../../res/BTN_START.png"))
