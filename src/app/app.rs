@@ -524,6 +524,7 @@ impl PartyApp {
                     return;
                 }
                 if handler.is_saved_handler()
+                    && !handler.is_direct_command()
                     && !cfg.disable_mount_gamedirs
                     && cfg.profile_unique_dirs
                     && let Err(err) = fuse_overlayfs_mount_gamedirs(&handler, &instances)

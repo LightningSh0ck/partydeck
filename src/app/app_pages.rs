@@ -210,7 +210,10 @@ impl PartyApp {
             None => None,
         };
 
-        if h.steam_appid == None {
+        if h.steam_appid.is_none() {
+            ui.checkbox(&mut h.direct_command, "Direct command");
+        }
+        if h.steam_appid.is_none() && !h.direct_command {
             ui.horizontal(|ui| {
                 ui.label("(non-Steam) Game root folder:");
                 if !h.path_gameroot.is_empty() {
@@ -226,11 +229,13 @@ impl PartyApp {
 
         ui.horizontal(|ui| {
             ui.label("Executable file:");
-            if !h.exec.is_empty() {
-                ui.add_enabled(false, egui::TextEdit::singleline(&mut h.exec));
-            }
+            ui.add(egui::TextEdit::singleline(&mut h.exec));
             if ui.button("🗁").clicked() {
-                if let Ok(base_path) = h.get_game_rootpath()
+                if h.is_direct_command() {
+                    if let Some(path) = FileDialog::new().set_title("Select executable").pick_file() {
+                        h.exec = path.to_string_lossy().to_string();
+                    }
+                } else if let Ok(base_path) = h.get_game_rootpath()
                     && let Ok(path) = file_dialog_relative(&PathBuf::from(base_path))
                 {
                     h.exec = path.to_string_lossy().to_string();
@@ -358,7 +363,7 @@ impl PartyApp {
                         )
                     );
                 }
-                if h.steam_appid.is_none() && h.path_gameroot.is_empty() {
+                if h.steam_appid.is_none() && !h.direct_command && h.path_gameroot.is_empty() {
                     msg(
                         "Game root path not found",
                         "Please specify the game's root folder.",

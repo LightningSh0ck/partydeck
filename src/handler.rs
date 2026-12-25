@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 
 pub const HANDLER_SPEC_CURRENT_VERSION: u16 = 3;
 
+pub(crate) const MISSING_GAME_ROOT: &str =
+    "Either select a game root folder, choose a Steam app, or enable Direct command to launch an executable without a game root.";
+
 fn default_true() -> bool {
     true
 }
@@ -40,6 +43,8 @@ pub struct Handler {
     pub spec_ver: u16,
 
     pub path_gameroot: String,
+    #[serde(default)]
+    pub direct_command: bool,
     pub runtime: String,
     pub exec: String,
     pub args: String,
@@ -70,6 +75,7 @@ impl Default for Handler {
             path_handler: PathBuf::new(),
             img_paths: Vec::new(),
             path_gameroot: String::new(),
+            direct_command: false,
 
             name: String::new(),
             author: String::new(),
@@ -99,6 +105,10 @@ impl Default for Handler {
 }
 
 impl Handler {
+    pub fn is_direct_command(&self) -> bool {
+        self.direct_command && self.steam_appid.is_none()
+    }
+
     pub fn from_json(json_path: &PathBuf) -> Result<Self, Box<dyn Error>> {
         let file = File::open(json_path)?;
         let mut handler = serde_json::from_reader::<_, Handler>(BufReader::new(file))?;
@@ -247,8 +257,8 @@ impl Handler {
                     return Err("Name cannot be empty".into());
                 }
             }
-            if self.steam_appid.is_none() && self.path_gameroot.is_empty() {
-                return Err("Game root folder isn't set! Locate the game's install folder or set its Steam App.".into());
+            if self.steam_appid.is_none() && !self.direct_command && self.path_gameroot.is_empty() {
+                return Err(MISSING_GAME_ROOT.into());
             }
             if self.exec.is_empty() {
                 return Err("Executable isn't set! Locate the executable for the game.".into());
@@ -284,8 +294,8 @@ impl Handler {
         if self.name.is_empty() {
             return Err("Name cannot be empty".into());
         }
-        if self.steam_appid.is_none() && self.path_gameroot.is_empty() {
-            return Err("Game root folder isn't set! Locate the game's install folder or set its Steam App.".into());
+        if self.steam_appid.is_none() && !self.direct_command && self.path_gameroot.is_empty() {
+            return Err(MISSING_GAME_ROOT.into());
         }
         if self.exec.is_empty() {
             return Err("Executable isn't set! Locate the executable for the game.".into());

@@ -143,17 +143,25 @@ pub fn launch_cmds(
         .collect();
 
     for (i, instance) in instances.iter().enumerate() {
-        let gamedir = if h.is_saved_handler() && !cfg.disable_mount_gamedirs && cfg.profile_unique_dirs {
-            PATH_PARTY.join("tmp").join(format!("game-{}", i))
+        let (gamedir, path_exec) = if h.is_direct_command() {
+            let path = resolve_executable(&h.exec)?;
+            if !path.is_file() {
+                return Err(format!("Executable not found: {}", path.display()).into());
+            }
+            (path.parent().ok_or("Executable has no parent directory")?.to_path_buf(), path)
         } else {
-            PathBuf::from(h.get_game_rootpath()?)
+            let gamedir = if h.is_saved_handler() && !cfg.disable_mount_gamedirs && cfg.profile_unique_dirs {
+                PATH_PARTY.join("tmp").join(format!("game-{}", i))
+            } else {
+                PathBuf::from(h.get_game_rootpath()?)
+            };
+            let path = gamedir.join(exec);
+            if !path.exists() {
+                return Err(format!("Executable not found: {}", path.display()).into());
+            }
+            (gamedir, path)
         };
 
-        if !gamedir.join(exec).exists() {
-            return Err(format!("Executable not found: {}", gamedir.join(exec).display()).into());
-        }
-
-        let path_exec = gamedir.join(exec);
         let cwd = path_exec.parent().ok_or_else(|| "couldn't get parent")?;
 
         let path_prof = PATH_PARTY.join("profiles").join(&instance.profname);
@@ -323,7 +331,7 @@ pub fn launch_cmds(
             }
         }
 
-        for subpath in &h.game_null_paths {
+        for subpath in h.game_null_paths.iter().filter(|_| !h.is_direct_command()) {
             let game_subpath = gamedir.join(subpath);
             if game_subpath.is_file() {
                 cmd.args(["--bind", "/dev/null", &game_subpath.to_string_lossy()]);
